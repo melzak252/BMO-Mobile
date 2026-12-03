@@ -1,0 +1,26 @@
+# Environment & secrets
+.env
+*.env
+.env.*
+!.env.example
+
+# Android build & local config
+android/local.properties
+android/.gradle/
+android/build/
+android/app/build/
+*.apk
+*.aab
+*.jks
+*.keystore
+
+# Node.js
+node_modules/
+npm-debug.log*
+
+# OS & editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/

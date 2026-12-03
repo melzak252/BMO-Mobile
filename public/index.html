@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0E1D19" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>BMO</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" href="/bmo-logo.png" type="image/png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <button id="btnSessions" class="icon-btn" title="Conversations" aria-label="Conversations">☰</button>
+      <div class="title-wrap">
+        <img id="brandAvatar" src="/bmo-logo.png" alt="BMO" class="brand-avatar" />
+        <span class="brand">BMO</span>
+        <span id="statusDot" class="status-dot" title="Server status"></span>
+      </div>
+      <div class="tabs">
+        <button class="tab-btn active" data-tab="chat">Chat</button>
+        <button class="tab-btn" data-tab="control">Phone</button>
+        <button class="tab-btn" data-tab="activity">Activity <span id="activityBadge" class="tab-badge hidden">0</span></button>
+      </div>
+    </header>
+
+    <div class="ooo-banner">
+      <span class="bmo-dot"></span>
+      <span id="jakeStatusPhrase" class="ooo-phrase">BMO is chillin' in the Tree House</span>
+      <span class="ooo-tag">Land of Ooo · BMO</span>
+    </div>
+
+    <section id="modelBar" class="model-bar">
+      <div id="modePills" class="mode-pills" role="group" aria-label="Model mode">
+        <button type="button" class="mode-pill" data-model="openai-codex/gpt-6-luna">
+          <span>Small</span>
+          <small>Luna 6</small>
+        </button>
+        <button type="button" class="mode-pill active" data-model="openai-codex/gpt-6.1-terra">
+          <span>Fast</span>
+          <small>6.1 Terra</small>
+        </button>
+        <button type="button" class="mode-pill" data-model="openai-codex/gpt-6.2-sol">
+          <span>Slow</span>
+          <small>6.2 Sol</small>
+        </button>
+      </div>
+      <button id="btnOmpOptions" type="button" class="omp-opts-btn" aria-expanded="false" title="Options">⚙ Options</button>
+    </section>
+
+    <section id="ompOptionsPanel" class="omp-options hidden">
+      <div class="omp-options-row omp-providers-row">
+        <span class="omp-label">Active providers:</span>
+        <span id="providersBadge" class="providers-badge">loading…</span>
+      </div>
+      <div class="omp-options-grid">
+        <label class="omp-field">
+          <span>Model</span>
+          <select id="modelSelect" aria-label="Model">
+            <option value="openai-codex/gpt-6.1-terra">6.1 Terra (Codex)</option>
+          </select>
+        </label>
+        <label class="omp-field">
+          <span>Custom model</span>
+          <input id="customModelInput" type="text" placeholder="e.g. opus, gpt-6.2-sol" aria-label="Custom model" />
+        </label>
+        <label class="omp-field">
+          <span>Thinking</span>
+          <select id="thinkingSelect" aria-label="Thinking level">
+            <option value="auto">Think: Auto</option>
+            <option value="off">Think: Off</option>
+            <option value="low">Think: Low</option>
+            <option value="medium">Think: Med</option>
+            <option value="high">Think: High</option>
+          </select>
+        </label>
+        <label class="omp-field">
+          <span>Working dir</span>
+          <input id="cwdInput" type="text" placeholder="/home/user" autocomplete="off" />
+        </label>
+        <label class="omp-field">
+          <span>Tools preset</span>
+          <select id="toolsSelect">
+            <option value="">Default (all tools)</option>
+            <option value="read,grep,glob,find">Read-only (read,grep,glob,find)</option>
+            <option value="none">No tools (none)</option>
+          </select>
+        </label>
+      </div>
+      <div class="omp-role-row">
+        <label class="omp-field omp-role-field">
+          <span>Role</span>
+          <select id="roleSelect"></select>
+        </label>
+        <div class="omp-role-btns">
+          <button id="btnEditRole" type="button" class="small-btn">Edit</button>
+          <button id="btnNewRole" type="button" class="small-btn primary">+ New</button>
+        </div>
+      </div>
+      <div id="roleEditor" class="role-editor hidden">
+        <label class="omp-field">
+          <span>Role name</span>
+          <input id="roleNameInput" type="text" placeholder="e.g. BMO DevOps" />
+        </label>
+        <label class="omp-field">
+          <span>Role system prompt</span>
+          <textarea id="rolePromptInput" rows="3" placeholder="System instructions for this role…"></textarea>
+        </label>
+        <div class="role-editor-actions">
+          <button id="btnSaveRole" type="button" class="small-btn primary">Save</button>
+          <button id="btnDeleteRole" type="button" class="small-btn danger hidden">Delete</button>
+          <button id="btnCancelRole" type="button" class="small-btn">Cancel</button>
+        </div>
+      </div>
+      <label class="omp-field">
+        <span>Extra system prompt</span>
+        <textarea id="systemPromptInput" rows="2" placeholder="Optional instructions passed via --append-system-prompt…"></textarea>
+      </label>
+    </section>
+
+    <main id="chatTab" class="tab-panel active">
+      <div id="messages" class="messages">
+        <div class="empty-state">
+          <img src="/bmo-logo.png" alt="BMO" class="empty-avatar" />
+          <h2>BMO is ready!</h2>
+          <p>Running on your <strong>host server</strong> via <code>omp</code> + Tailscale + ADB.</p>
+          <div class="quick-chips">
+            <button class="chip" data-prompt="Check server status, disk usage, and RAM">Server status</button>
+            <button class="chip" data-prompt="Take a screenshot of my phone via jake-phone screen and describe what's on it">Phone screen</button>
+            <button class="chip" data-prompt="Check phone battery and Termux status via jake-phone status">Termux status</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="chatToolbar" class="chat-toolbar">
+        <div class="macro-chips">
+          <button type="button" class="macro-btn btw-macro" data-btw-insert="1">/btw</button>
+          <button type="button" class="macro-btn" data-slash="/status">/status</button>
+          <button type="button" class="macro-btn" data-slash="/screen">/screen</button>
+          <button type="button" class="macro-btn" data-slash="/ui">/ui</button>
+          <button type="button" class="macro-btn" data-slash="/battery">/battery</button>
+          <button type="button" class="macro-btn" data-slash="/termux">/termux</button>
+        </div>
+        <div class="toolbar-actions">
+          <button id="btnRetry" type="button" class="mini-action-btn" title="Retry last prompt" disabled>↻ Retry</button>
+          <button id="btnExportMd" type="button" class="mini-action-btn" title="Export conversation to Markdown">↓ Export .md</button>
+        </div>
+      </div>
+
+      <div class="composer-wrap">
+        <div id="slashMenu" class="slash-menu hidden"></div>
+        <div id="pendingImages" class="pending-images hidden"></div>
+        <form id="chatForm" class="composer">
+          <input id="imageInput" type="file" accept="image/*" multiple class="hidden" />
+          <button id="btnAttachImage" type="button" class="attach-btn" title="Attach image (or paste)" aria-label="Attach image">📎</button>
+          <textarea id="promptInput" rows="1" placeholder="Ask BMO or type a /command…" autocomplete="off"></textarea>
+          <button id="sendBtn" type="submit" class="send-btn" aria-label="Send">↑</button>
+          <button id="stopBtn" type="button" class="stop-btn hidden" aria-label="Stop">■</button>
+        </form>
+      </div>
+    </main>
+
+    <main id="controlTab" class="tab-panel">
+      <div class="control-scroll">
+        <div class="card">
+          <div class="card-head">
+            <h3>Phone Telemetry</h3>
+            <button id="btnRefreshTelemetry" class="small-btn">Refresh</button>
+          </div>
+          <div id="telemetryGrid" class="telemetry-grid">Loading telemetry…</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Phone Screen (ADB)</h3>
+            <div class="card-head-actions">
+              <select id="screenAutoRefresh" class="small-select" aria-label="Auto refresh screen">
+                <option value="0">Auto: Off</option>
+                <option value="2000">Auto: 2s</option>
+                <option value="5000">Auto: 5s</option>
+              </select>
+              <button id="btnRefreshScreen" class="small-btn">Take Screenshot</button>
+            </div>
+          </div>
+          <div class="phone-controls-grid">
+            <div class="phone-actions">
+              <button class="small-btn" data-phone-key="wake">Wake</button>
+              <button class="small-btn" data-phone-key="power">Lock</button>
+              <button class="small-btn" data-phone-key="home">Home</button>
+              <button class="small-btn" data-phone-key="back">Back</button>
+              <button class="small-btn" data-phone-key="recents">Recents</button>
+              <button class="small-btn" data-phone-key="vol_up">Vol+</button>
+              <button class="small-btn" data-phone-key="vol_down">Vol-</button>
+            </div>
+            <div class="swipe-dpad" aria-label="Swipe gestures">
+              <button class="small-btn" data-swipe="up" title="Swipe up">↑</button>
+              <button class="small-btn" data-swipe="left" title="Swipe left">←</button>
+              <button class="small-btn" data-swipe="down" title="Swipe down">↓</button>
+              <button class="small-btn" data-swipe="right" title="Swipe right">→</button>
+            </div>
+          </div>
+          <div class="phone-text-row">
+            <input id="phoneTextInput" type="text" placeholder="Type text on phone…" autocomplete="off" />
+            <button id="btnSendPhoneText" type="button" class="small-btn primary">Send</button>
+          </div>
+          <div class="screen-wrap">
+            <img id="phoneScreenImg" alt="Phone screen preview" class="hidden" />
+            <div id="screenPlaceholder" class="screen-placeholder">Click "Take Screenshot" to capture the phone screen via ADB.</div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Apps</h3>
+            <button id="btnRefreshApps" class="small-btn">Refresh</button>
+          </div>
+          <input id="appSearchInput" class="search-input" type="search" placeholder="Search package (e.g. whatsapp, chrome, termux)…" />
+          <div id="phoneAppsList" class="apps-list">Loading apps…</div>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Termux Console (SSH)</h3>
+          </div>
+          <div class="phone-text-row">
+            <input id="termuxCmdInput" type="text" placeholder="e.g. termux-battery-status" autocomplete="off" />
+            <button id="btnRunTermux" type="button" class="small-btn primary">Run</button>
+          </div>
+          <pre id="termuxOutput" class="termux-output hidden"></pre>
+        </div>
+
+        <div class="card">
+          <div class="card-head">
+            <h3>Tailscale &amp; Server</h3>
+            <button id="btnRefreshStatus" class="small-btn">Refresh</button>
+          </div>
+          <div id="statusContent" class="status-list">Loading…</div>
+        </div>
+      </div>
+    </main>
+
+    <main id="activityTab" class="tab-panel">
+      <div class="control-scroll">
+        <div class="card">
+          <div class="card-head">
+            <h3>Active &amp; Recent Runs</h3>
+            <button id="btnRefreshActivity" class="small-btn">Refresh</button>
+          </div>
+          <div id="activityList" class="activity-list">Loading…</div>
+        </div>
+      </div>
+    </main>
+
+    <aside id="drawer" class="drawer hidden">
+      <div class="drawer-backdrop" id="drawerBackdrop"></div>
+      <div class="drawer-panel">
+        <div class="drawer-head">
+          <h3>Conversations</h3>
+          <button id="btnNewChat" class="small-btn primary">+ New</button>
+        </div>
+        <div id="sessionList" class="session-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

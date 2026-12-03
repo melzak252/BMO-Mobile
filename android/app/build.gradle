@@ -1,0 +1,41 @@
+plugins {
+    id 'com.android.application'
+}
+
+def localProps = new Properties()
+def localPropsFile = rootProject.file("local.properties")
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def bmoServerUrl = localProps.getProperty("BMO_SERVER_URL")
+        ?: (project.findProperty("BMO_SERVER_URL") as String)
+        ?: "http://10.0.2.2:8787"
+
+android {
+    namespace 'com.melzak.jakebot'
+    compileSdk 34
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    defaultConfig {
+        applicationId "com.melzak.jakebot"
+        minSdk 26
+        targetSdk 34
+        versionCode 1
+        versionName "1.0.0"
+        buildConfigField "String", "BMO_SERVER_URL", "\"${bmoServerUrl}\""
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

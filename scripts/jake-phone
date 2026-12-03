@@ -1,0 +1,315 @@
+#!/usr/bin/env node
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+
+const PHONE_IP = process.env.PHONE_IP || "127.0.0.1";
+const PHONE_ADB_PORT = process.env.PHONE_ADB_PORT || "5555";
+const PHONE_TARGET = process.env.PHONE_ADB_TARGET || `${PHONE_IP}:${PHONE_ADB_PORT}`;
+const PHONE_SSH_HOST = process.env.PHONE_SSH_HOST || "phone";
+
+function run(cmd, args, opts = {}) {
+  return execFileSync(cmd, args, {
+    encoding: opts.encoding ?? "utf8",
+    timeout: opts.timeout ?? 10000,
+    maxBuffer: opts.maxBuffer ?? 15 * 1024 * 1024,
+    stdio: opts.stdio ?? ["ignore", "pipe", "pipe"],
+  });
+}
+
+function tryRun(cmd, args, opts = {}) {
+  try {
+    return { ok: true, out: run(cmd, args, opts) };
+  } catch (err) {
+    return {
+      ok: false,
+      out: (err.stdout ? err.stdout.toString() : "") + (err.stderr ? err.stderr.toString() : ""),
+      err,
+    };
+  }
+}
+
+function ensureAdb() {
+  const res = tryRun("adb", ["connect", PHONE_TARGET], { timeout: 5000 });
+  if (!res.ok || !/connected to|already connected/i.test(res.out)) {
+    throw new Error(`ADB not reachable at ${PHONE_TARGET}: ${res.out.trim()}`);
+  }
+}
+
+function adb(args, opts = {}) {
+  return run("adb", ["-s", PHONE_TARGET, ...args], opts);
+}
+
+function parseXmlAttr(tag, name) {
+  const re = new RegExp(`${name}="([^"]*)"`);
+  const m = tag.match(re);
+  if (!m) return "";
+  return m[1]
+    .replace(/&quot;/g, '"')
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&#10;/g, " ");
+}
+
+function cmdStatus() {
+  const adbConn = tryRun("adb", ["connect", PHONE_TARGET], { timeout: 5000 });
+  const adbOk = adbConn.ok && /connected to|already connected/i.test(adbConn.out);
+  console.log(`ADB (${PHONE_TARGET}): ${adbOk ? "connected" : "offline"}`);
+
+  if (adbOk) {
+    const bat = tryRun("adb", ["-s", PHONE_TARGET, "shell", "dumpsys", "battery"]);
+    if (bat.ok) {
+      const level = bat.out.match(/level:\s*(\d+)/)?.[1];
+      const status = bat.out.match(/status:\s*(\d+)/)?.[1];
+      const temp = bat.out.match(/temperature:\s*(\d+)/)?.[1];
+      const statusMap = { "2": "charging", "3": "discharging", "4": "not charging", "5": "full" };
+      const tempC = temp ? `${(Number(temp) / 10).toFixed(1)}°C` : "?";
+      console.log(`Battery: ${level ?? "?"}% (${statusMap[status] || status || "?"}, ${tempC})`);
+    }
+    const pwr = tryRun("adb", ["-s", PHONE_TARGET, "shell", "dumpsys", "power"]);
+    if (pwr.ok) {
+      const wake = pwr.out.match(/mWakefulness=(\w+)/)?.[1];
+      const display = pwr.out.match(/Display Power:\s*state=(\w+)/)?.[1];
+      console.log(`Screen: ${display || wake || "unknown"}`);
+    }
+    const win = tryRun("adb", ["-s", PHONE_TARGET, "shell", "dumpsys", "window", "windows"]);
+    if (win.ok) {
+      const focus = win.out.match(/mCurrentFocus=Window\{[^\s]+\s+[^\s]+\s+([^}]+)\}/)?.[1];
+      if (focus) console.log(`Focus: ${focus}`);
+    }
+  }
+
+  const termux = tryRun("ssh", ["-o", "ConnectTimeout=4", "-o", "BatchMode=yes", PHONE_SSH_HOST, "echo ok"], {
+    timeout: 6000,
+  });
+  console.log(`Termux SSH: ${termux.ok && termux.out.trim() === "ok" ? "connected" : "offline"}`);
+}
+
+function cmdScreen(outPath = "/tmp/phone_screen.png") {
+  ensureAdb();
+  const buf = adb(["exec-out", "screencap", "-p"], { encoding: "buffer", timeout: 10000 });
+  if (!buf || buf.length === 0) {
+    throw new Error("Empty screenshot buffer");
+  }
+  fs.writeFileSync(outPath, buf);
+  console.log(outPath);
+}
+
+function cmdUi() {
+  ensureAdb();
+  const dumpPath = "/data/local/tmp/window_dump.xml";
+  let dumped = tryRun("adb", ["-s", PHONE_TARGET, "shell", "uiautomator", "dump", "--compressed", dumpPath], {
+    timeout: 12000,
+  });
+  if (!dumped.ok || /ERROR:/i.test(dumped.out)) {
+    dumped = tryRun("adb", ["-s", PHONE_TARGET, "shell", "uiautomator", "dump", dumpPath], {
+      timeout: 12000,
+    });
+  }
+  if (!dumped.ok || /ERROR:/i.test(dumped.out)) {
+    throw new Error(`uiautomator dump failed: ${dumped.out.trim()}`);
+  }
+  const xml = adb(["exec-out", "cat", dumpPath], { timeout: 8000 });
+  const nodeTags = xml.match(/<node\b[^>]*>/g) || [];
+  const lines = [];
+  const seen = new Set();
+
+  for (const tag of nodeTags) {
+    const text = parseXmlAttr(tag, "text").trim();
+    const desc = parseXmlAttr(tag, "content-desc").trim();
+    const resIdRaw = parseXmlAttr(tag, "resource-id").trim();
+    const clickable = parseXmlAttr(tag, "clickable") === "true";
+    const clsRaw = parseXmlAttr(tag, "class").trim();
+    const bounds = parseXmlAttr(tag, "bounds");
+
+    if (!clickable && !text && !desc) continue;
+
+    const bm = bounds.match(/\[(\d+),(\d+)\]\[(\d+),(\d+)\]/);
+    if (!bm) continue;
+    const x1 = Number(bm[1]);
+    const y1 = Number(bm[2]);
+    const x2 = Number(bm[3]);
+    const y2 = Number(bm[4]);
+    if (x2 <= x1 || y2 <= y1) continue;
+
+    const cx = Math.round((x1 + x2) / 2);
+    const cy = Math.round((y1 + y2) / 2);
+
+    const shortType = clsRaw.split(".").pop() || "Node";
+    const shortId = resIdRaw.includes(":id/") ? resIdRaw.split(":id/")[1] : resIdRaw;
+    const label = text && desc && text !== desc ? `${text} | ${desc}` : text || desc;
+    if (!label && !shortId && !clickable) continue;
+
+    const idPart = shortId ? ` (${shortId})` : "";
+    const labelPart = label ? ` "${label.replace(/"/g, "'").slice(0, 80)}"` : "";
+    const line = `[${shortType}]${labelPart}${idPart} @ (${cx},${cy})`;
+    if (!seen.has(line)) {
+      seen.add(line);
+      lines.push(line);
+    }
+  }
+
+  console.log(lines.join("\n"));
+}
+
+function cmdTap(x, y) {
+  if (!x || !y || Number.isNaN(Number(x)) || Number.isNaN(Number(y))) {
+    throw new Error("Usage: jake-phone tap <x> <y>");
+  }
+  ensureAdb();
+  adb(["shell", "input", "tap", String(Math.round(Number(x))), String(Math.round(Number(y)))]);
+  console.log(`Tapped (${Math.round(Number(x))}, ${Math.round(Number(y))})`);
+}
+
+function cmdSwipe(x1, y1, x2, y2, duration) {
+  if ([x1, y1, x2, y2].some((v) => v === undefined || Number.isNaN(Number(v)))) {
+    throw new Error("Usage: jake-phone swipe <x1> <y1> <x2> <y2> [durationMs]");
+  }
+  ensureAdb();
+  const args = [
+    "shell",
+    "input",
+    "swipe",
+    String(Math.round(Number(x1))),
+    String(Math.round(Number(y1))),
+    String(Math.round(Number(x2))),
+    String(Math.round(Number(y2))),
+  ];
+  if (duration && !Number.isNaN(Number(duration))) {
+    args.push(String(Math.round(Number(duration))));
+  }
+  adb(args);
+  console.log(`Swiped (${x1},${y1}) -> (${x2},${y2})`);
+}
+
+function cmdText(parts) {
+  const str = parts.join(" ");
+  if (!str) throw new Error("Usage: jake-phone text <str>");
+  ensureAdb();
+  // Escape characters that Android's `input text` / sh treats specially
+  const escaped = str
+    .replace(/\\/g, "\\\\")
+    .replace(/ /g, "%s")
+    .replace(/(["'()&|;<>*?$!`])/g, "\\$1");
+  adb(["shell", "input", "text", escaped]);
+  console.log(`Typed ${str.length} chars`);
+}
+
+function cmdKey(keyName) {
+  if (!keyName) throw new Error("Usage: jake-phone key <home|back|wake|enter|recents>");
+  ensureAdb();
+  const map = {
+    home: "KEYCODE_HOME",
+    back: "KEYCODE_BACK",
+    wake: "KEYCODE_WAKEUP",
+    enter: "KEYCODE_ENTER",
+    recents: "KEYCODE_APP_SWITCH",
+  };
+  const keycode = map[keyName.toLowerCase()] || keyName;
+  adb(["shell", "input", "keyevent", keycode]);
+  console.log(`Key ${keycode}`);
+}
+
+function listPackages(thirdPartyOnly = true, filter = "") {
+  const args = ["shell", "pm", "list", "packages"];
+  if (thirdPartyOnly) args.push("-3");
+  const out = adb(args);
+  const f = filter.toLowerCase();
+  return out
+    .split(/\r?\n/)
+    .map((l) => l.replace(/^package:/, "").trim())
+    .filter((p) => p && (!f || p.toLowerCase().includes(f)))
+    .sort();
+}
+
+function cmdApps(filter = "") {
+  ensureAdb();
+  const pkgs = listPackages(true, filter);
+  console.log(pkgs.join("\n"));
+}
+
+function cmdOpen(target) {
+  if (!target) throw new Error("Usage: jake-phone open <package_or_keyword>");
+  ensureAdb();
+  let pkgs = listPackages(true, "");
+  let match = pkgs.find((p) => p.toLowerCase() === target.toLowerCase());
+  if (!match) {
+    match = pkgs.find((p) => p.toLowerCase().includes(target.toLowerCase()));
+  }
+  if (!match) {
+    pkgs = listPackages(false, "");
+    match =
+      pkgs.find((p) => p.toLowerCase() === target.toLowerCase()) ||
+      pkgs.find((p) => p.toLowerCase().includes(target.toLowerCase()));
+  }
+  if (!match) {
+    throw new Error(`No package matching "${target}"`);
+  }
+  adb(["shell", "monkey", "-p", match, "-c", "android.intent.category.LAUNCHER", "1"]);
+  console.log(`Opened ${match}`);
+}
+
+function cmdTermux(parts) {
+  const cmd = parts.join(" ").trim();
+  if (!cmd) throw new Error("Usage: jake-phone termux <cmd>");
+  const out = run("ssh", ["-o", "ConnectTimeout=6", PHONE_SSH_HOST, cmd], { timeout: 30000 });
+  process.stdout.write(out);
+}
+
+function printHelp() {
+  console.log(`Usage: jake-phone <command> [args]
+Commands:
+  status                         ADB + Termux + battery/screen state
+  screen [path]                  Capture screenshot (default /tmp/phone_screen.png)
+  ui                             Dump compact clickable/labeled UI elements
+  tap <x> <y>                    Tap coordinates
+  swipe <x1> <y1> <x2> <y2>      Swipe gesture
+  text <str>                     Input text
+  key <home|back|wake|enter|recents>
+  apps [filter]                  List third-party packages
+  open <package_or_keyword>      Launch app by package or keyword
+  termux <cmd>                   Run command on phone via ssh phone`);
+}
+
+const [, , sub, ...rest] = process.argv;
+
+try {
+  switch (sub) {
+    case "status":
+      cmdStatus();
+      break;
+    case "screen":
+      cmdScreen(rest[0]);
+      break;
+    case "ui":
+      cmdUi();
+      break;
+    case "tap":
+      cmdTap(rest[0], rest[1]);
+      break;
+    case "swipe":
+      cmdSwipe(rest[0], rest[1], rest[2], rest[3], rest[4]);
+      break;
+    case "text":
+      cmdText(rest);
+      break;
+    case "key":
+      cmdKey(rest[0]);
+      break;
+    case "apps":
+      cmdApps(rest[0]);
+      break;
+    case "open":
+      cmdOpen(rest[0]);
+      break;
+    case "termux":
+      cmdTermux(rest);
+      break;
+    default:
+      printHelp();
+      process.exit(sub ? 1 : 0);
+  }
+} catch (err) {
+  console.error(`Error: ${err.message}`);
+  process.exit(1);
+}

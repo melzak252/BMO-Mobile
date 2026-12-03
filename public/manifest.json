@@ -1,0 +1,17 @@
+{
+  "name": "BMO Assistant",
+  "short_name": "BMO",
+  "description": "BMO AI assistant for Jake powered by omp, Tailscale & ADB",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0E1D19",
+  "theme_color": "#0E1D19",
+  "icons": [
+    {
+      "src": "/bmo-logo.png",
+      "sizes": "any",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}
